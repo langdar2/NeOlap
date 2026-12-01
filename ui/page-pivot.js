@@ -5,8 +5,11 @@ import { h, render, formatNumber } from './dom.js';
 import { Grid } from './grid.js';
 import { Axis, PivotState, pasteWrites, normalizeInput, looksLikeInput } from './pivot-state.js';
 import { confirmDialog, dialog } from './toast.js';
+import { createCubeDialog } from './dialog-cube.js';
 
 const MEMBER_PAGE = 500;
+/** Most members a filter picker lists; larger dimensions are reached with the search field. */
+const TREE_MAX = 1000;
 /** Inputs that reach more base cells than this are confirmed first. */
 const CONFIRM_ABOVE = 1000;
 
@@ -20,6 +23,7 @@ export class PivotPage {
     this.reloadTimer = null;
     this.busy = false;
     this.members = new Map(); // dimension → root members (cache for the filter pickers)
+    this.tree = new Map(); // dimension → all members with depth (filter pickers)
     this.reachToken = 0;
     this.reachTimer = null;
   }
@@ -28,7 +32,9 @@ export class PivotPage {
     this.host = host;
     const cubes = this.ctx.model.cubes;
     if (!cubes.length) {
-      render(host, h('div', { class: 'card' }, h('h2', {}, 'Keine Cubes'), h('p', { class: 'muted' }, this.ctx.can('modeler') ? 'Es gibt noch keinen Cube, auf den Sie Zugriff haben. Legen Sie ihn mit der Kommandozeile an (neolap model import).' : 'Sie haben noch auf keinen Cube Zugriff. Bitte wenden Sie sich an einen Administrator.')));
+      render(host, h('div', { class: 'card' }, h('h2', {}, 'Keine Cubes'),
+        h('p', { class: 'muted' }, this.ctx.can('modeler') ? 'Es gibt noch keinen Cube, auf den Sie Zugriff haben. Legen Sie einen an. Dafür brauchen Sie Dimensionen (Seite „Dimensionen“).' : 'Sie haben noch auf keinen Cube Zugriff. Bitte wenden Sie sich an einen Administrator.'),
+        this.ctx.can('modeler') ? this.#newCubeButton() : null));
       return;
     }
     this.cubeSelect = h('select', { 'aria-label': 'Cube', onchange: () => this.openCube(this.cubeSelect.value) },
@@ -39,6 +45,7 @@ export class PivotPage {
     this.gridHost = h('div', {});
     this.toolbar = h('div', { class: 'toolbar' },
       h('label', {}, 'Cube ', this.cubeSelect),
+      this.ctx.can('modeler') ? this.#newCubeButton() : null,
       this.#button('Neu laden', () => this.load()),
       this.#button('Rückgängig', () => this.undo(), 'Letzte eigene Änderung zurücknehmen (Strg+Z)'),
       h('label', {}, h('input', { type: 'checkbox', id: 'sup', onchange: (e) => { this.pivot.suppressEmpty = e.target.checked; this.#show(); } }), ' Leere ausblenden'),
@@ -74,6 +81,21 @@ export class PivotPage {
     clearTimeout(this.reloadTimer);
     clearTimeout(this.reachTimer);
     if (this.keyHandler) document.removeEventListener('keydown', this.keyHandler);
+  }
+
+  #newCubeButton() {
+    return this.#button('Neuer Cube', () => this.#createCube(), 'Einen leeren Cube über vorhandenen Dimensionen anlegen');
+  }
+
+  async #createCube() {
+    const name = await createCubeDialog(this.ctx.model);
+    if (!name) return;
+    await this.ctx.reloadModel();
+    this.ctx.toast(`Cube „${name}“ angelegt.`, 'ok');
+    sessionStorageSet('cube', name);
+    // mount() registers the key and event handlers again, so the old ones go first
+    this.destroy();
+    this.mount(this.host); // shows the new cube
   }
 
   #button(label, fn, title) {
@@ -237,10 +259,15 @@ export class PivotPage {
   }
 
   #chip(dim, where) {
-    const chip = h('span', { class: 'chip', draggable: 'true', title: 'Auf Zeilen, Spalten oder Filter ziehen' }, dim);
-    chip.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', dim); chip.classList.add('drag'); });
-    chip.addEventListener('dragend', () => chip.classList.remove('drag'));
-    if (where === 'filter') {
+    // In a filter chip only the name is the drag handle: a draggable parent keeps select and search field from working.
+    const isFilter = where === 'filter';
+    const drag = { draggable: 'true', title: 'Auf Zeilen, Spalten oder Filter ziehen' };
+    const label = isFilter ? h('span', drag, dim) : null;
+    const chip = isFilter ? h('span', { class: 'chip' }, label) : h('span', { class: 'chip', ...drag }, dim);
+    const handle = label || chip;
+    handle.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', dim); chip.classList.add('drag'); });
+    handle.addEventListener('dragend', () => chip.classList.remove('drag'));
+    if (isFilter) {
       const select = h('select', { 'aria-label': `Filter ${dim}`, onchange: () => { this.pivot.filters[dim] = select.value; this.load(); } });
       this.#fillFilter(select, dim);
       const search = h('input', { type: 'search', placeholder: 'suchen …', 'aria-label': `${dim} suchen`, onchange: async () => { await this.#searchInto(select, dim, search.value); search.value = ''; } });
@@ -251,12 +278,37 @@ export class PivotPage {
   }
 
   #fillFilter(select, dim) {
-    const current = this.pivot.filters[dim];
-    const members = this.members.get(dim) || [];
-    const names = new Set(members.map((m) => m.name));
-    if (current && !names.has(current)) select.append(h('option', { value: current }, current));
-    for (const m of members) select.append(h('option', { value: m.name, selected: m.name === current ? true : null }, m.name));
-    select.value = current;
+    const fill = (entries) => {
+      const current = this.pivot.filters[dim];
+      const names = new Set(entries.map((e) => e.member.name));
+      select.replaceChildren(
+        ...(current && !names.has(current) ? [h('option', { value: current }, current)] : []),
+        ...entries.map((e) => h('option', { value: e.member.name }, '  '.repeat(e.depth) + e.member.name)));
+      select.value = current;
+    };
+    fill((this.members.get(dim) || []).map((member) => ({ member, depth: 0 })));
+    // the roots show at once; the members below them follow (an aggregate root alone would be the only choice)
+    this.#loadTree(dim).then(fill, (e) => this.#error(e));
+  }
+
+  /** All members of a dimension, parents before children, as { member, depth }; capped at TREE_MAX. */
+  async #loadTree(dim) {
+    if (this.tree.has(dim)) return this.tree.get(dim);
+    await this.#loadRoots(dim);
+    const out = [];
+    const walk = async (list, depth) => {
+      // shortcut: one request per aggregate, parallel per level; dimensions beyond TREE_MAX members are cut off, the search field reaches the rest
+      const kids = await Promise.all(list.map((m) => (m.children > 0 && out.length < TREE_MAX
+        ? api.get(`/dimensions/${api.enc(dim)}/members${api.query({ parent: m.name, limit: MEMBER_PAGE })}`).then((r) => r.members)
+        : [])));
+      for (let i = 0; i < list.length && out.length < TREE_MAX; i++) {
+        out.push({ member: list[i], depth });
+        if (kids[i].length) await walk(kids[i], depth + 1);
+      }
+    };
+    await walk(this.members.get(dim), 0);
+    this.tree.set(dim, out);
+    return out;
   }
 
   /** The filter picker for a dimension with many members: search by name and alias. */
@@ -489,6 +541,7 @@ export class PivotPage {
     if (kind === 'resync' || (kind === 'model' && mine)) {
       // structure changed or this client lagged behind: members and the view are stale
       this.members.clear();
+      this.tree.clear();
       this.ctx.reloadModel().then(() => this.openCube(this.pivot.cube.name));
       return;
     }

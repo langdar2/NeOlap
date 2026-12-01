@@ -158,6 +158,7 @@ impl DimensionEditor {
         for attr in self.raw.attributes.values_mut() {
             attr.remove(&id);
         }
+        self.raw.formulas.remove(&id);
         for s in &mut self.raw.subsets {
             s.members.retain(|&m| m != id);
         }
@@ -227,6 +228,21 @@ impl DimensionEditor {
         Ok(())
     }
 
+    /// Sets the formula of a member (right-hand side only, e.g. `['BAB1'] * 0.2`).
+    /// A calculated member is never a base cell; existing stored values are dropped by the cube.
+    pub fn set_formula(&mut self, id: MemberId, formula: String) -> Result<()> {
+        self.slot(id)?;
+        self.raw.formulas.insert(id, formula);
+        Ok(())
+    }
+
+    /// Removes the formula from a member (makes it a plain base/aggregate member again).
+    pub fn clear_formula(&mut self, id: MemberId) -> Result<()> {
+        self.slot(id)?;
+        self.raw.formulas.remove(&id);
+        Ok(())
+    }
+
     pub fn set_attribute(&mut self, attr: &str, id: MemberId, value: AttrValue) -> Result<()> {
         self.slot(id)?;
         self.raw
@@ -271,6 +287,7 @@ impl DimensionEditor {
         }
         self.raw.attributes.clear();
         self.raw.subsets.clear();
+        self.raw.formulas.clear();
     }
 
     pub fn set_kind(&mut self, kind: DimensionKind) {

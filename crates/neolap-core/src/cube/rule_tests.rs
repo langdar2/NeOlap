@@ -354,3 +354,41 @@ fn a_feeder_reaches_every_target_of_a_desc_rule_not_only_a_single_one() {
     assert_eq!(cell(&c, &["Total", "X"]), CellValue::Empty);
     assert_eq!(cell(&c, &["Total", "Derived"]), CellValue::Empty);
 }
+
+#[test]
+fn calculated_members_derive_from_dimension_formulas() {
+    let mut m = Dimension::new("konto", DimensionKind::Generic).edit();
+    let bab1 = m.add("BAB1").unwrap();
+    let bab4 = m.add("BAB4").unwrap();
+    // BAB4 = BAB1 * 0.2
+    m.set_formula(bab4, "['BAB1'] * 0.2".into()).unwrap();
+    // set_formula must not error — checked by the unwrap above
+    let dim = Arc::new(m.commit().unwrap());
+    assert!(!dim.is_leaf(bab4), "BAB4 must not be a leaf (it is calculated)");
+    assert!(dim.is_calculated(bab4));
+    assert_eq!(dim.formula(bab4), Some("['BAB1'] * 0.2"));
+
+    let mut r = Dimension::new("orte", DimensionKind::Generic).edit();
+    r.add("Berlin").unwrap();
+    let mut c = Cube::new("test", vec![Arc::new(r.commit().unwrap()), dim]);
+    let addr = c.address(&["Berlin", "BAB1"]).unwrap();
+    c.set_base(&addr, Some(1000.0)).unwrap();
+
+    // BAB4 is evaluated via the auto-generated rule, no manual set_rules needed
+    assert_eq!(num(&c, &["Berlin", "BAB4"]), Some(200.0));
+    assert_eq!(num(&c, &["Berlin", "BAB1"]), Some(1000.0));
+}
+
+#[test]
+fn calculated_member_formula_survives_dimension_data_roundtrip() {
+    let mut m = Dimension::new("k", DimensionKind::Generic).edit();
+    m.add("Base").unwrap();
+    let calc = m.add("Calc").unwrap();
+    m.set_formula(calc, "['Base'] * 2".into()).unwrap();
+    let dim = m.commit().unwrap();
+    let data = dim.to_data();
+    let dim2 = crate::dimension::Dimension::from_data(data).unwrap();
+    assert!(dim2.is_calculated(calc));
+    assert_eq!(dim2.formula(calc), Some("['Base'] * 2"));
+    assert!(!dim2.is_leaf(calc));
+}

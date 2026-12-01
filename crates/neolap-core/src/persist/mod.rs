@@ -26,6 +26,11 @@ pub use access::{Access, CubeRights, Grant};
 pub use schema::SCHEMA_VERSION;
 pub use users::{MIN_PASSWORD_LEN, Role, User, random_bytes_16};
 
+/// Most dimensions of one cube (see the manual, chapter 2).
+pub const MAX_CUBE_DIMENSIONS: usize = 20;
+/// Longest name of a cube.
+pub const MAX_CUBE_NAME: usize = 128;
+
 /// Default retention of journal entries.
 pub const DEFAULT_JOURNAL_DAYS: i64 = 90;
 
@@ -525,8 +530,37 @@ impl Database {
         Ok(())
     }
 
-    /// Creates a cube over existing dimensions.
+    /// Creates a cube over existing dimensions. The name is stored without blanks around it. It is
+    /// also the file name of the model export, so it must be usable as one. A cube has one to
+    /// [`MAX_CUBE_DIMENSIONS`] dimensions, each at most once: addresses and rules find a dimension
+    /// by its name.
     pub fn create_cube(&mut self, name: &str, dimension_names: &[&str], user: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > MAX_CUBE_NAME
+            || name.starts_with('.')
+            || name.contains(['/', '\\', '\0'])
+        {
+            return Err(Error::InvalidOperation(format!(
+                "'{name}' is not a usable cube name: 1 to {MAX_CUBE_NAME} characters, no '/' or '\\', not starting with '.'"
+            )));
+        }
+        if dimension_names.is_empty() || dimension_names.len() > MAX_CUBE_DIMENSIONS {
+            return Err(Error::InvalidOperation(format!(
+                "a cube needs 1 to {MAX_CUBE_DIMENSIONS} dimensions, not {}",
+                dimension_names.len()
+            )));
+        }
+        for (i, d) in dimension_names.iter().enumerate() {
+            if dimension_names[..i]
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(d))
+            {
+                return Err(Error::InvalidOperation(format!(
+                    "the dimension '{d}' is used twice; every dimension may appear once in a cube"
+                )));
+            }
+        }
         if self.cube(name).is_some() {
             return Err(Error::Conflict(format!("cube '{name}' already exists")));
         }

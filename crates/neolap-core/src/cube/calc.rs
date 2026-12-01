@@ -141,16 +141,37 @@ impl Cube {
     /// Replaces the rule text. Syntax errors reject the text (with position); rules that do not
     /// resolve against the model are marked invalid and skipped.
     pub fn set_rules(&mut self, text: &str) -> Result<Vec<RuleStatus>> {
-        let set = RuleSet::build(text, &self.dims)?;
+        let full = Self::full_rules_text(&self.dims, text);
+        let set = RuleSet::build(&full, &self.dims)?;
         let report = set.report();
         self.rules = set;
+        self.user_rules = text.to_string();
         self.generation += 1;
         self.cache.lock().clear();
         Ok(report)
     }
 
+    /// User-authored rule text (without dimension-formula prefix).
     pub fn rules_text(&self) -> &str {
-        &self.rules.text
+        &self.user_rules
+    }
+
+    /// Builds the full rule text: dimension formulas first, then user rules.
+    pub(super) fn full_rules_text(dims: &[Arc<crate::dimension::Dimension>], user: &str) -> String {
+        let mut out = String::new();
+        for dim in dims {
+            for (id, formula) in dim.formulas() {
+                if let Some(name) = dim.member_name(id) {
+                    // quote name to handle special characters
+                    let escaped = name.replace('\'', "\\'");
+                    out.push_str(&format!("[{}:'{}'] = {};\n", dim.name(), escaped, formula));
+                }
+            }
+        }
+        if !user.is_empty() {
+            out.push_str(user);
+        }
+        out
     }
 
     pub fn rule_status(&self) -> Vec<RuleStatus> {

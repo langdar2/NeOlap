@@ -2,6 +2,13 @@
 
 Kurzprotokoll der wesentlichen Entscheidungen. Neue Einträge oben anfügen.
 
+## 2026-11-17 – Cubes in der Oberfläche anlegen
+
+| # | Entscheidung | Begründung |
+|---|---|---|
+| E93 | `POST /cubes` (`name`, `dimensions` in Adressreihenfolge, Modellierer) legt einen leeren Cube über vorhandenen Dimensionen an. Die Prüfung liegt im Kern (`Database::create_cube`) und gilt damit auch für Kommandozeile und Modellimport: Name 1 bis 128 Zeichen ohne `/`, `\` und führenden Punkt (er wird beim Modellexport zum Dateinamen), umgebende Leerzeichen entfallen; 1 bis 20 verschiedene Dimensionen (Groß-/Kleinschreibung egal) | Vorher nahm der Kern leere Namen, Cubes ohne Dimension (der Pivot brach dort ab), eine Dimension zweimal (Adressen und Regeln suchen Dimensionen über den Namen) und Namen mit `/` an, die sich nicht mehr exportieren ließen |
+| E94 | Der Dialog „Neuer Cube“ liegt auf der Pivot-Seite (Knopf neben der Cube-Auswahl, bei leerem Modell auch im Hinweis), nicht auf der Dimensionsseite. Die Reihenfolge der Dimensionen wird bewusst gewählt: die erste liegt im Pivot auf den Zeilen, die letzte auf den Spalten. Ein neuer Cube ist für Planer und Leser erst nach einer Freigabe sichtbar (E51) | Ein Cube gehört nicht zu einer einzelnen Dimension. Die Prüfung im Formular (`ui/cube-form.js`) ist nie strenger als die des Kerns; der Server hat das letzte Wort und seine Meldung bleibt im Dialog stehen, damit die Eingabe nicht verloren geht |
+
 ## 2026-11-13 – Dimensionsverwaltung (1.1.0)
 
 | # | Entscheidung | Begründung |

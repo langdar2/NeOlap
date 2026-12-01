@@ -1068,3 +1068,57 @@ fn a_symlink_to_an_open_database_does_not_get_around_the_lock() {
     drop(db);
     assert!(Database::open(&alias).is_ok());
 }
+
+#[test]
+fn a_cube_needs_a_usable_name_and_between_one_and_twenty_different_dimensions() {
+    let (_d, path) = tmp();
+    let mut db = sample(&path);
+    let bad = |db: &mut Database, name: &str, dims: &[&str]| {
+        let e = db.create_cube(name, dims, "admin").unwrap_err();
+        assert!(
+            matches!(e, Error::InvalidOperation(_)),
+            "{name:?} {dims:?}: {e}"
+        );
+    };
+    bad(&mut db, "", &["years"]);
+    bad(&mut db, "   ", &["years"]);
+    bad(&mut db, ".hidden", &["years"]); // the model export refuses such a file name
+    bad(&mut db, "a/b", &["years"]);
+    bad(&mut db, "a\\b", &["years"]);
+    bad(&mut db, &"x".repeat(129), &["years"]);
+    bad(&mut db, "none", &[]);
+    bad(&mut db, "twice", &["years", "years"]);
+    bad(&mut db, "case", &["years", "YEARS"]);
+    // a name with blanks around is stored trimmed, so it is found by the name people see
+    db.create_cube("  Plan  ", &["years", "measures"], "admin")
+        .unwrap();
+    assert!(db.cube("Plan").is_some());
+    assert!(matches!(
+        db.create_cube("plan", &["years"], "admin"),
+        Err(Error::Conflict(_))
+    ));
+    // nothing of the refused ones was stored: the file opens with exactly the cubes made
+    drop(db);
+    let db = Database::open(&path).unwrap();
+    let mut names: Vec<_> = db.cubes().map(|c| c.name().to_string()).collect();
+    names.sort();
+    assert_eq!(names, ["Plan", "sales"]);
+}
+
+#[test]
+fn twenty_dimensions_are_the_most_a_cube_takes() {
+    let (_d, path) = tmp();
+    let mut db = Database::create(&path).unwrap();
+    let names: Vec<String> = (0..21).map(|i| format!("d{i}")).collect();
+    for n in &names {
+        let mut e = Dimension::new(n.as_str(), DimensionKind::Generic).edit();
+        e.add("All").unwrap();
+        db.save_dimension(e.commit().unwrap(), "admin").unwrap();
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert!(matches!(
+        db.create_cube("big", &refs, "admin"),
+        Err(Error::InvalidOperation(m)) if m.contains("20")
+    ));
+    db.create_cube("ok", &refs[..20], "admin").unwrap();
+}
