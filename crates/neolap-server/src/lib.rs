@@ -108,6 +108,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/dimensions/{d}",
             patch(api::patch_dimension).delete(api::delete_dimension),
         )
+        .route("/cubes", post(api::create_cube))
         .route("/cubes/{c}/view", post(api::view))
         .route("/cubes/{c}/cell", get(api::cell))
         .route("/cubes/{c}/write", post(api::write))

@@ -66,6 +66,8 @@ pub(crate) struct Raw {
     pub attributes: BTreeMap<String, HashMap<MemberId, AttrValue>>,
     pub subsets: Vec<Subset>,
     pub free: Vec<MemberId>,
+    /// Formula text per member (right-hand side only, e.g. `['BAB1'] * 0.2`).
+    pub formulas: HashMap<MemberId, String>,
 }
 
 /// Serializable form of a dimension (persistence).
@@ -80,6 +82,8 @@ pub struct DimensionData {
     pub attributes: BTreeMap<String, Vec<(MemberId, AttrValue)>>,
     pub subsets: Vec<Subset>,
     pub free: Vec<MemberId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formulas: Vec<(MemberId, String)>,
 }
 
 /// An immutable dimension snapshot.
@@ -120,6 +124,9 @@ impl Dimension {
             v.sort_by_key(|e| e.0);
             attributes.insert(name.clone(), v);
         }
+        let mut formulas: Vec<(MemberId, String)> =
+            self.raw.formulas.iter().map(|(&id, f)| (id, f.clone())).collect();
+        formulas.sort_by_key(|e| e.0);
         DimensionData {
             name: self.name.clone(),
             kind: self.kind,
@@ -129,6 +136,7 @@ impl Dimension {
             attributes,
             subsets: self.raw.subsets.clone(),
             free: self.raw.free.clone(),
+            formulas,
         }
     }
 
@@ -171,6 +179,10 @@ impl Dimension {
         {
             return Err(bad("reference to an unknown member"));
         }
+        let formulas: HashMap<MemberId, String> = d.formulas.into_iter().collect();
+        if formulas.keys().any(|&id| !in_range(id)) {
+            return Err(bad("formula of an unknown member"));
+        }
         let raw = Raw {
             names: d.names,
             aliases: d.aliases,
@@ -179,6 +191,7 @@ impl Dimension {
             attributes,
             subsets: d.subsets,
             free: d.free,
+            formulas,
         };
         Dimension::build(d.name, d.kind, raw)
     }
@@ -392,7 +405,24 @@ impl Dimension {
     }
 
     pub fn is_leaf(&self, id: MemberId) -> bool {
-        self.level.get(id as usize) == Some(&0) && self.raw.names[id as usize].is_some()
+        self.level.get(id as usize) == Some(&0)
+            && self.raw.names[id as usize].is_some()
+            && !self.raw.formulas.contains_key(&id)
+    }
+
+    /// Whether this member has a formula (and is therefore never a base cell).
+    pub fn is_calculated(&self, id: MemberId) -> bool {
+        self.raw.formulas.contains_key(&id)
+    }
+
+    /// Formula text of a calculated member, if any.
+    pub fn formula(&self, id: MemberId) -> Option<&str> {
+        self.raw.formulas.get(&id).map(String::as_str)
+    }
+
+    /// All (member, formula) pairs, for building cube rules.
+    pub fn formulas(&self) -> impl Iterator<Item = (MemberId, &str)> {
+        self.raw.formulas.iter().map(|(&id, f)| (id, f.as_str()))
     }
 
     /// 0 for base members, otherwise the height above the base.

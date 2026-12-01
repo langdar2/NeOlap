@@ -2247,3 +2247,101 @@ async fn a_cell_can_be_read_without_rules_and_the_option_cannot_clash_with_a_dim
     let (s, plain) = send(&env.app, &root, "GET", &format!("{base}&rules=false"), None).await;
     assert_eq!((s, &plain["value"]), (StatusCode::OK, &json!(0.25)));
 }
+
+#[tokio::test]
+async fn modelers_create_cubes_over_existing_dimensions() {
+    let env = setup();
+    let mo = user(&env, "mo").await;
+    let pia = user(&env, "pia").await;
+    let rita = user(&env, "rita").await;
+    let root = user(&env, "root").await;
+    let body = json!({"name": "Plan", "dimensions": ["years", "regions", "measures"]});
+    // only modelers (and admins)
+    for c in [&pia, &rita, &Client::anonymous()] {
+        let (s, _) = send(&env.app, c, "POST", "/cubes", Some(body.clone())).await;
+        assert!(
+            s == StatusCode::FORBIDDEN || s == StatusCode::UNAUTHORIZED,
+            "{s}"
+        );
+    }
+    let mut events = open_events(&env, &root).await;
+    let (s, v) = send(&env.app, &mo, "POST", "/cubes", Some(body.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["name"], "Plan");
+    // live: other open pages learn that the model changed
+    let got = read_events(&mut events, 1, 2000).await;
+    assert_eq!(got.first().map(|e| e.0.as_str()), Some("model"), "{got:?}");
+    // modelers and admins see it at once, with the dimensions in the order given
+    for c in [&mo, &root] {
+        let (_, m) = send(&env.app, c, "GET", "/model", None).await;
+        let cube = m["cubes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "Plan")
+            .unwrap();
+        assert_eq!(cube["dimensions"], json!(["years", "regions", "measures"]));
+        assert_eq!(cube["cells"], json!(0));
+    }
+    // a reader or planner without a grant does not see it (reading is granted per cube)
+    let (_, m) = send(&env.app, &rita, "GET", "/model", None).await;
+    assert!(
+        !m["cubes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "Plan")
+    );
+    // the dimensions are used now: they cannot be deleted any more
+    let (s, _) = send(&env.app, &mo, "DELETE", "/dimensions/years", None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // and the cube works: a modeler writes a cell
+    let (s, v) = send(
+        &env.app,
+        &mo,
+        "POST",
+        "/cubes/Plan/write",
+        Some(json!({"cell": ["Jan", "Nord", "Sales"], "value": "10"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[tokio::test]
+async fn creating_a_cube_refuses_what_would_break_the_model() {
+    let env = setup();
+    let mo = user(&env, "mo").await;
+    let post = |body: Value| {
+        let (app, mo) = (env.app.clone(), &mo);
+        async move { send(&app, mo, "POST", "/cubes", Some(body)).await }
+    };
+    // the same name again, regardless of case
+    let (s, _) = post(json!({"name": "SALES", "dimensions": ["years"]})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // an unknown dimension
+    let (s, v) = post(json!({"name": "X", "dimensions": ["years", "nope"]})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    // no dimension, a dimension twice, a name that is no name
+    for body in [
+        json!({"name": "X", "dimensions": []}),
+        json!({"name": "X", "dimensions": ["years", "years"]}),
+        json!({"name": "X", "dimensions": ["years", "YEARS"]}),
+        json!({"name": "  ", "dimensions": ["years"]}),
+        json!({"name": "a/b", "dimensions": ["years"]}),
+    ] {
+        let (s, v) = post(body.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}: {v}");
+    }
+    // a body without the fields
+    let (s, _) = post(json!({"name": "X"})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // none of these left a cube behind
+    let (_, m) = send(&env.app, &mo, "GET", "/model", None).await;
+    let names: Vec<_> = m["cubes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["sales", "secret"]);
+}

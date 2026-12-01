@@ -26,6 +26,11 @@ pub use access::{Access, CubeRights, Grant};
 pub use schema::SCHEMA_VERSION;
 pub use users::{MIN_PASSWORD_LEN, Role, User, random_bytes_16};
 
+/// Most dimensions of one cube (see the manual, chapter 2).
+pub const MAX_CUBE_DIMENSIONS: usize = 20;
+/// Longest name of a cube.
+pub const MAX_CUBE_NAME: usize = 128;
+
 /// Default retention of journal entries.
 pub const DEFAULT_JOURNAL_DAYS: i64 = 90;
 
@@ -123,8 +128,26 @@ pub(crate) fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+/// The lock file of a database. Symlinks are resolved first, so every name of the file leads to the
+/// same lock; otherwise a link would open the database a second time.
+// shortcut: a hard link is another name of the same file and keeps its own lock; upgrade to a lock
+// on the database file itself if hard links to a live database ever occur.
 fn lock_path(path: &Path) -> PathBuf {
-    let mut p = path.as_os_str().to_owned();
+    let real = path
+        .canonicalize()
+        .or_else(|_| {
+            // a database that is about to be created does not exist yet: resolve its directory
+            let dir = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let name = path
+                .file_name()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+            dir.canonicalize().map(|d| d.join(name))
+        })
+        .unwrap_or_else(|_| path.to_path_buf());
+    let mut p = real.into_os_string();
     p.push(".lock");
     PathBuf::from(p)
 }
@@ -507,8 +530,37 @@ impl Database {
         Ok(())
     }
 
-    /// Creates a cube over existing dimensions.
+    /// Creates a cube over existing dimensions. The name is stored without blanks around it. It is
+    /// also the file name of the model export, so it must be usable as one. A cube has one to
+    /// [`MAX_CUBE_DIMENSIONS`] dimensions, each at most once: addresses and rules find a dimension
+    /// by its name.
     pub fn create_cube(&mut self, name: &str, dimension_names: &[&str], user: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > MAX_CUBE_NAME
+            || name.starts_with('.')
+            || name.contains(['/', '\\', '\0'])
+        {
+            return Err(Error::InvalidOperation(format!(
+                "'{name}' is not a usable cube name: 1 to {MAX_CUBE_NAME} characters, no '/' or '\\', not starting with '.'"
+            )));
+        }
+        if dimension_names.is_empty() || dimension_names.len() > MAX_CUBE_DIMENSIONS {
+            return Err(Error::InvalidOperation(format!(
+                "a cube needs 1 to {MAX_CUBE_DIMENSIONS} dimensions, not {}",
+                dimension_names.len()
+            )));
+        }
+        for (i, d) in dimension_names.iter().enumerate() {
+            if dimension_names[..i]
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(d))
+            {
+                return Err(Error::InvalidOperation(format!(
+                    "the dimension '{d}' is used twice; every dimension may appear once in a cube"
+                )));
+            }
+        }
         if self.cube(name).is_some() {
             return Err(Error::Conflict(format!("cube '{name}' already exists")));
         }
@@ -708,12 +760,31 @@ impl Database {
         let conn = self.conn.clone();
         let user = ctx.user.clone();
         let mut changed: Vec<Arc<Dimension>> = Vec::new();
+        let others = &self.cubes;
         let result = {
             let mut create = |c: &mut Cube,
                               d: usize,
                               members: Vec<(String, String)>|
              -> Result<()> {
                 let dim = c.dimensions()[d].clone();
+                // The importing cube checked its own cells. A parent holding cells in another cube
+                // that shares the dimension would become an aggregate there and lose them, in
+                // memory but not in the file (which then no longer opens).
+                for (_, parent) in &members {
+                    let Some(ord) = dim.resolve(parent).and_then(|p| dim.leaf_ordinal(p)) else {
+                        continue;
+                    };
+                    for other in others.values() {
+                        for (i, od) in other.dimensions().iter().enumerate() {
+                            if od.name() == dim.name() && other.store().count_of_leaf(i, ord) > 0 {
+                                return Err(Error::Conflict(format!(
+                                    "'{parent}' holds data in cube '{}' and cannot become the parent of new members; name an aggregate or an empty member",
+                                    other.name()
+                                )));
+                            }
+                        }
+                    }
+                }
                 let mut ed = dim.edit();
                 for (name, parent) in &members {
                     let p = ed.get_or_add(parent)?;

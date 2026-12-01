@@ -133,7 +133,8 @@ export class DimensionsPage {
         'aria-expanded': m.children > 0 ? String(this.expanded.has(m.name)) : null,
       },
       h('span', { class: 'g-toggle', onclick: (e) => { e.stopPropagation(); if (m.children > 0) this.#toggle(i); } }, arrow),
-      h('span', {}, m.name), m.leaf ? null : h('span', { class: 'muted' }, ` (${m.children})`));
+      h('span', {}, m.name),
+      m.calculated ? h('span', { class: 'muted', title: m.formula }, ' ƒ') : m.leaf ? null : h('span', { class: 'muted' }, ` (${m.children})`));
       el.addEventListener('click', () => { this.selected = m.name; this.#draw(); this.#detail(row); });
       return el;
     });
@@ -143,18 +144,21 @@ export class DimensionsPage {
   #detail(row) {
     if (!row) return render(this.detail, h('p', { class: 'muted' }, 'Wählen Sie ein Element.'));
     const m = row.member;
+    const typeLabel = m.calculated ? `Berechnetes Element` : m.leaf ? 'Basiselement' : 'Aggregat';
     const buttons = this.ctx.can('modeler') ? [
       h('button', { type: 'button', onclick: () => this.#add(m.name) }, 'Kind hinzufügen'),
       h('button', { type: 'button', onclick: () => this.#rename(m.name) }, 'Umbenennen'),
       h('button', { type: 'button', onclick: () => this.#alias(m.name) }, 'Alias'),
       h('button', { type: 'button', onclick: () => this.#attr(m.name) }, 'Attribut'),
+      h('button', { type: 'button', onclick: () => this.#formula(m.name, m.formula) }, m.calculated ? 'Formel bearbeiten' : 'Formel'),
       row.parent ? h('button', { type: 'button', onclick: () => this.#weight(row.parent, m.name) }, 'Gewicht') : null,
       h('button', { type: 'button', onclick: () => this.#move(m.name, row.parent) }, 'Verschieben'),
       h('button', { type: 'button', class: 'danger', onclick: () => this.#remove(m) }, 'Löschen'),
     ] : [h('span', { class: 'muted' }, 'Änderungen brauchen die Rolle Modellierer.')];
     render(this.detail,
       h('h2', {}, m.name),
-      h('p', { class: 'muted' }, `${m.leaf ? 'Basiselement' : 'Aggregat'} · Ebene ${m.level} · ${m.children} Kinder${m.aliases.length ? ` · Alias: ${m.aliases.join(', ')}` : ''}`),
+      h('p', { class: 'muted' }, `${typeLabel} · Ebene ${m.level} · ${m.children} Kinder${m.aliases.length ? ` · Alias: ${m.aliases.join(', ')}` : ''}`),
+      m.calculated ? h('p', { class: 'mono muted' }, `= ${m.formula}`) : null,
       Object.keys(m.attributes || {}).length ? h('p', { class: 'muted' }, `Attribute: ${Object.entries(m.attributes).map(([k, v]) => `${k} = ${v}`).join(' · ')}`) : null,
       h('div', { class: 'row' }, buttons));
   }
@@ -209,12 +213,25 @@ export class DimensionsPage {
   }
 
   async #attr(name) {
-    const r = await promptDialog(`Attribut von „${name}“`, [{ name: 'attribute', label: 'Attribut' }, { name: 'value', label: 'Wert (Zahl oder Text)' }], 'Setzen');
+    const r = await promptDialog(`Attribut von „${name}”`, [{ name: 'attribute', label: 'Attribut' }, { name: 'value', label: 'Wert (Zahl oder Text)' }], 'Setzen');
     if (!r || !r.attribute.trim()) return;
     const raw = r.value.trim();
     const num = raw.replace(',', '.');
     const value = raw !== '' && Number.isFinite(Number(num)) ? Number(num) : raw;
     await this.#apply([{ op: 'attr', name, attribute: r.attribute.trim(), value }], 'Attribut gesetzt.');
+  }
+
+  async #formula(name, current) {
+    const r = await promptDialog(`Formel von „${name}”`, [
+      { name: 'formula', label: 'Formel (rechte Seite, z.B. [\'BAB1\'] * 0.2)', value: current ?? '' },
+    ], current ? 'Speichern' : 'Setzen');
+    if (!r) return;
+    const f = r.formula.trim();
+    if (!f) {
+      if (current) await this.#apply([{ op: 'clear_formula', name }], 'Formel entfernt.');
+      return;
+    }
+    await this.#apply([{ op: 'formula', name, formula: f }], 'Formel gesetzt.');
   }
 
   /** Import of members from CSV (file or pasted text) with a dry run first. */

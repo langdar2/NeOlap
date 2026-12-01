@@ -8,7 +8,7 @@ NeOlap ist eine leichtgewichtige multidimensionale Datenbank (MOLAP) im Geist vo
 
 <sub>Das Beispiel „Umsatzplanung“ aus [`examples/`](examples/build_planning_demo.py): Im ersten Quartal wurden 3.000.000 Umsatz eingegeben. Die 90 Zellen darunter (Städte × Produkte × Monate) wurden proportional angepasst, der Gewinn zieht mit, und die Marge ist eine Regel.</sub>
 
-> **Status:** Die Meilensteine M0–M10 sind umgesetzt, M11 (Härtung und Betrieb) ist bis auf die Referenzhardware für die Zielwerte fertig. Version 1.1.0 ist als GitHub-Release veröffentlicht (Programme, Python-Wheels, Container-Image). Es gibt kein Python-Paket auf PyPI. Die Web-Oberfläche ist im Headless-Browser geprüft, aber noch nicht von einer Person abgenommen ([Checkliste](docs/Abnahme-M9.md)). Siehe [Einschränkungen](#einschränkungen).
+> **Status:** Die Meilensteine M0–M10 sind umgesetzt, M11 (Härtung und Betrieb) ist bis auf die Referenzhardware für die Zielwerte fertig. Version 1.1.0 ist als GitHub-Release veröffentlicht (Programme, Python-Wheels, Container-Image). Es gibt kein Python-Paket auf PyPI. Seit 1.1.0 sind zwölf Audit-Findings behoben (Eingabevalidierung, Sicherheit, Robustheit), Cubes lassen sich in der Web-Oberfläche anlegen (Rolle Modellierer), und der Python-Client lehnt Weiterleitungen ab. Die Web-Oberfläche ist im Headless-Browser geprüft, aber noch nicht von einer Person abgenommen ([Checkliste](docs/Abnahme-M9.md)). Siehe [Einschränkungen](#einschränkungen).
 
 ## Warum NeOlap?
 

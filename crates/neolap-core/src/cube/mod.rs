@@ -43,6 +43,8 @@ pub struct Cube {
     cache: Mutex<HashMap<Vec<MemberId>, Option<f64>>>,
     history: write::History,
     rules: RuleSet,
+    /// User-authored rule text (without the dimension-formula prefix).
+    user_rules: String,
     /// Receives every operation before it is applied (write-through persistence).
     sink: Option<Box<dyn OpSink>>,
 }
@@ -83,13 +85,20 @@ fn is_all(set: &LeafSet, n_leaves: u32) -> bool {
 impl Cube {
     pub fn new(name: impl Into<String>, dims: Vec<Arc<Dimension>>) -> Cube {
         let n = dims.len();
+        let full = Cube::full_rules_text(&dims, "");
+        let rules = if full.is_empty() {
+            RuleSet::default()
+        } else {
+            RuleSet::build(&full, &dims).unwrap_or_default()
+        };
         Cube {
             name: name.into(),
             dims,
             store: FactStore::new(n),
             generation: 0,
             history: write::History::default(),
-            rules: RuleSet::default(),
+            rules,
+            user_rules: String::new(),
             sink: None,
             cache: Mutex::new(HashMap::new()),
         }
@@ -172,8 +181,10 @@ impl Cube {
         self.load_cells(kept, generation)?;
         self.history = write::History::floor_at(generation);
         // rules refer to member ids and dimension names: resolve them again
-        let text = self.rules.text.clone();
-        self.rules = RuleSet::build(&text, &self.dims).unwrap_or_default();
+        let user = std::mem::take(&mut self.user_rules);
+        let full = Cube::full_rules_text(&self.dims, &user);
+        self.rules = RuleSet::build(&full, &self.dims).unwrap_or_default();
+        self.user_rules = user;
         Ok(dropped)
     }
 

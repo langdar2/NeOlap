@@ -283,6 +283,7 @@ Rechte je Cube: lesen / schreiben / kein Zugriff. **Lesen gilt je Cube, Schreibe
 | POST | `/api/dimensions/{d}/rename` | Dimension umbenennen, nur wenn kein Cube sie nutzt (Modellierer) |
 | POST | `/api/dimensions/{d}/import` | Elemente aus CSV-Text: `format` (`parent-child`, `levels`), `delimiter`, `mode` (`add`, `sync`), `dry_run` (Modellierer) |
 | DELETE | `/api/dimensions/{d}` | Dimension löschen, nur wenn kein Cube sie nutzt (Modellierer) |
+| POST | `/api/cubes` | Leeren Cube anlegen: `name`, `dimensions` (vorhandene Dimensionen in Adressreihenfolge, 1 bis 20, jede einmal) (Modellierer) |
 | POST | `/api/cubes/{c}/view` | Pivot berechnen: Achsen mit Aufklappzustand, Filter, Nullunterdrückung, Ausschnitt → Werte + Zellmetadaten (Basis/Aggregat/Regel, beschreibbar, Format) + Generation |
 | POST | `/api/cubes/{c}/write` | Einzelwert oder Liste (Splash-Syntax), mit erwarteter Generation |
 | POST | `/api/cubes/{c}/undo` | eigene letzte Operation zurücknehmen |

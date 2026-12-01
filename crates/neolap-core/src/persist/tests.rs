@@ -1028,3 +1028,97 @@ fn a_token_for_another_id_or_with_a_changed_secret_is_refused() {
         assert!(db.authenticate_token(bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn a_removed_user_takes_the_grants_along_so_a_new_user_of_that_name_starts_with_none() {
+    let (_d, path) = tmp();
+    let mut db = sample(&path);
+    db.add_user("root", "a very long secret", Role::Admin, "system")
+        .unwrap();
+    db.add_user("pia", "a very long secret", Role::Planner, "root")
+        .unwrap();
+    db.grant(&grant("pia", Access::Write, &[]), "root").unwrap();
+    db.grant(&grant("PIA", Access::Read, &[("years", &["Q1"])]), "root")
+        .unwrap();
+    db.remove_user("pia", "root").unwrap();
+    assert!(db.grants(Some("pia")).unwrap().is_empty());
+    db.add_user("pia", "another very long secret", Role::Planner, "root")
+        .unwrap();
+    let r = db.rights("pia", Role::Planner, "sales").unwrap();
+    assert!(!r.can_read_cube(), "a new user must not inherit old rights");
+    drop(db);
+    // survives a reopen; other users' grants stay
+    let mut db = Database::open(&path).unwrap();
+    db.add_user("ben", "a very long secret", Role::Planner, "root")
+        .unwrap();
+    db.grant(&grant("ben", Access::Read, &[]), "root").unwrap();
+    db.remove_user("pia", "root").unwrap();
+    assert_eq!(db.grants(None).unwrap().len(), 1);
+}
+
+// 12: ein Alias auf dieselbe Datei umgeht die Sperre nicht
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_an_open_database_does_not_get_around_the_lock() {
+    let (d, path) = tmp();
+    let db = sample(&path);
+    let alias = d.path().join("alias.neolap");
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    assert!(matches!(Database::open(&alias), Err(Error::Locked(_))));
+    drop(db);
+    assert!(Database::open(&alias).is_ok());
+}
+
+#[test]
+fn a_cube_needs_a_usable_name_and_between_one_and_twenty_different_dimensions() {
+    let (_d, path) = tmp();
+    let mut db = sample(&path);
+    let bad = |db: &mut Database, name: &str, dims: &[&str]| {
+        let e = db.create_cube(name, dims, "admin").unwrap_err();
+        assert!(
+            matches!(e, Error::InvalidOperation(_)),
+            "{name:?} {dims:?}: {e}"
+        );
+    };
+    bad(&mut db, "", &["years"]);
+    bad(&mut db, "   ", &["years"]);
+    bad(&mut db, ".hidden", &["years"]); // the model export refuses such a file name
+    bad(&mut db, "a/b", &["years"]);
+    bad(&mut db, "a\\b", &["years"]);
+    bad(&mut db, &"x".repeat(129), &["years"]);
+    bad(&mut db, "none", &[]);
+    bad(&mut db, "twice", &["years", "years"]);
+    bad(&mut db, "case", &["years", "YEARS"]);
+    // a name with blanks around is stored trimmed, so it is found by the name people see
+    db.create_cube("  Plan  ", &["years", "measures"], "admin")
+        .unwrap();
+    assert!(db.cube("Plan").is_some());
+    assert!(matches!(
+        db.create_cube("plan", &["years"], "admin"),
+        Err(Error::Conflict(_))
+    ));
+    // nothing of the refused ones was stored: the file opens with exactly the cubes made
+    drop(db);
+    let db = Database::open(&path).unwrap();
+    let mut names: Vec<_> = db.cubes().map(|c| c.name().to_string()).collect();
+    names.sort();
+    assert_eq!(names, ["Plan", "sales"]);
+}
+
+#[test]
+fn twenty_dimensions_are_the_most_a_cube_takes() {
+    let (_d, path) = tmp();
+    let mut db = Database::create(&path).unwrap();
+    let names: Vec<String> = (0..21).map(|i| format!("d{i}")).collect();
+    for n in &names {
+        let mut e = Dimension::new(n.as_str(), DimensionKind::Generic).edit();
+        e.add("All").unwrap();
+        db.save_dimension(e.commit().unwrap(), "admin").unwrap();
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert!(matches!(
+        db.create_cube("big", &refs, "admin"),
+        Err(Error::InvalidOperation(m)) if m.contains("20")
+    ));
+    db.create_cube("ok", &refs[..20], "admin").unwrap();
+}

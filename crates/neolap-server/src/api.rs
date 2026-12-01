@@ -64,6 +64,8 @@ fn members_json(dim: &neolap_core::Dimension, ids: &[MemberId]) -> Value {
                     "aliases": dim.aliases(m),
                     "level": dim.level(m),
                     "leaf": dim.is_leaf(m),
+                    "calculated": dim.is_calculated(m),
+                    "formula": dim.formula(m),
                     "children": dim.children(m).len(),
                     "attributes": dim
                         .attribute_names()
@@ -270,6 +272,14 @@ pub async fn patch_dimension(
                     };
                     ed.set_attribute(&text(op, "attribute")?, m, value)?;
                 }
+                "formula" => {
+                    let m = id(&ed, &text(op, "name")?)?;
+                    ed.set_formula(m, text(op, "formula")?)?;
+                }
+                "clear_formula" => {
+                    let m = id(&ed, &text(op, "name")?)?;
+                    ed.clear_formula(m)?;
+                }
                 other => {
                     return Err(ApiError::bad_request(format!(
                         "unknown operation '{other}'"
@@ -359,6 +369,34 @@ pub async fn create_dimension(
     })
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct NewCube {
+    name: String,
+    /// Existing dimensions, in the order of the cube's addresses.
+    dimensions: Vec<String>,
+}
+
+/// Creates an empty cube over existing dimensions (modeler). Name and dimension list are checked
+/// by the engine, which the command line and the model import use as well.
+pub async fn create_cube(
+    State(s): St,
+    auth: Auth,
+    Json(body): Json<NewCube>,
+) -> ApiResult<Json<Value>> {
+    require_role(&auth, Role::Modeler)?;
+    let user = auth.user.name.clone();
+    let state = s.clone();
+    let name = blocking(move || {
+        let mut db = state.db.write();
+        let dims: Vec<&str> = body.dimensions.iter().map(String::as_str).collect();
+        db.create_cube(&body.name, &dims, &user)?;
+        publish_model(&state, &user);
+        Ok(body.name.trim().to_string())
+    })
+    .await?;
+    Ok(Json(json!({ "name": name })))
 }
 
 /// Deletes a dimension no cube uses (modeler).
