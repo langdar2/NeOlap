@@ -162,9 +162,9 @@ impl Cube {
         for dim in dims {
             for (id, formula) in dim.formulas() {
                 if let Some(name) = dim.member_name(id) {
-                    // quote name to handle special characters
-                    let escaped = name.replace('\'', "\\'");
-                    out.push_str(&format!("[{}:'{}'] = {};\n", dim.name(), escaped, formula));
+                    let escaped_member = name.replace('\'', "\\'");
+                    let escaped_dim = dim.name().replace('\'', "\\'");
+                    out.push_str(&format!("['{}':'{}'] = {};\n", escaped_dim, escaped_member, formula));
                 }
             }
         }

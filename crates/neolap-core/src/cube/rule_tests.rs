@@ -392,3 +392,21 @@ fn calculated_member_formula_survives_dimension_data_roundtrip() {
     assert_eq!(dim2.formula(calc), Some("['Base'] * 2"));
     assert!(!dim2.is_leaf(calc));
 }
+
+#[test]
+fn calculated_member_works_with_hyphenated_dimension_name() {
+    let mut m = Dimension::new("bab-zeilen", DimensionKind::Generic).edit();
+    let base = m.add("BAB1").unwrap();
+    let calc = m.add("BAB4").unwrap();
+    m.set_formula(calc, "['BAB1'] * 2".into()).unwrap();
+    let dim = Arc::new(m.commit().unwrap());
+
+    let mut r = Dimension::new("orte", DimensionKind::Generic).edit();
+    r.add("Berlin").unwrap();
+    let mut c = Cube::new("test", vec![Arc::new(r.commit().unwrap()), dim]);
+    let addr = c.address(&["Berlin", "BAB1"]).unwrap();
+    c.set_base(&addr, Some(100.0)).unwrap();
+
+    assert_eq!(num(&c, &["Berlin", "BAB4"]), Some(200.0));
+    assert_eq!(num(&c, &["Berlin", "BAB1"]), Some(100.0));
+}
